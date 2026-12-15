@@ -6,6 +6,7 @@ single-page web client is served from the ``web/`` directory at the root.
 """
 from __future__ import annotations
 
+import csv
 import io
 import ipaddress
 import json
@@ -173,21 +174,58 @@ async def upload_assets(
     return {"created": results}
 
 
-@app.get("/api/assets")
-def list_assets(
+def _filters(
     q: str = "",
     media_type: Optional[str] = None,
     tag: Optional[str] = None,
+    include_tags: list[str] = Query(default=[]),
+    exclude_tags: list[str] = Query(default=[]),
     collection_id: Optional[int] = None,
-    status: str = "active",
     sort: str = "newest",
-    mode: str = "keyword",
-    limit: int = Query(60, le=200),
-    offset: int = 0,
+) -> dict:
+    """Filter and sort parameters shared by the list and the CSV export.
+
+    ``tag`` is the original single-tag parameter, kept as an alias of
+    ``include_tags``.
+    """
+    if tag:
+        include_tags = [*include_tags, tag]
+    return {"q": q, "media_type": media_type, "include_tags": include_tags,
+            "exclude_tags": exclude_tags, "collection_id": collection_id, "sort": sort}
+
+
+EXPORT_FIELDS = ("uuid", "title", "description", "filename", "media_type", "tags", "created_at")
+
+
+def _csv_bytes(rows: list[dict]) -> bytes:
+    """RFC 4180 CSV with a header row; UTF-8 BOM so Excel opens Chinese text."""
+    buf = io.StringIO(newline="")
+    writer = csv.writer(buf, lineterminator="\r\n")
+    writer.writerow(EXPORT_FIELDS)
+    for row in rows:
+        writer.writerow([row.get(field) or "" for field in EXPORT_FIELDS])
+    return buf.getvalue().encode("utf-8-sig")
+
+
+@app.get("/api/assets")
+def list_assets(
+    filters: dict = Depends(_filters),
+    limit: int = Query(60, ge=1, le=200),
+    offset: int = Query(0, ge=0),
     user: dict = Depends(require_user),
 ):
-    return search.search(q=q, media_type=media_type, tag=tag, collection_id=collection_id,
-                         status=status, sort=sort, mode=mode, limit=limit, offset=offset)
+    return search.search(**filters, limit=limit, offset=offset)
+
+
+# Declared before /api/assets/{uuid} so the literal path wins the route match.
+@app.get("/api/assets/export.csv")
+def export_assets_csv(filters: dict = Depends(_filters), user: dict = Depends(require_user)):
+    rows = search.export_rows(**filters)
+    return Response(
+        content=_csv_bytes(rows),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="keepstack-assets.csv"'},
+    )
 
 
 def _get_asset_or_404(uuid: str) -> dict:

@@ -11,16 +11,17 @@ drill-down sidebar.
 """
 from __future__ import annotations
 
-from typing import Optional
+from typing import Iterable, Optional
 
 from . import ai
 from .db import get_conn
 
 SORTS = {
-    "newest": "a.created_at DESC",
-    "oldest": "a.created_at ASC",
-    "name": "a.title ASC",
-    "largest": "a.size DESC",
+    # Every sort ends in a.id so equal keys keep one fixed order across pages.
+    "newest": "a.created_at DESC, a.id DESC",
+    "oldest": "a.created_at ASC, a.id ASC",
+    "name": "a.title ASC, a.id ASC",
+    "largest": "a.size DESC, a.id DESC",
 }
 
 
@@ -30,11 +31,73 @@ def _fts_query(q: str) -> str:
     return " ".join(f'"{t}"*' for t in terms)
 
 
+def _norm_tags(values: Optional[Iterable[str]]) -> list[str]:
+    """Lower-cased, de-duplicated tag names in input order; blanks dropped."""
+    out: list[str] = []
+    for value in values or ():
+        name = (value or "").strip().lower()
+        if name and name not in out:
+            out.append(name)
+    return out
+
+
+def _build_query(
+    *,
+    q: str,
+    media_type: Optional[str],
+    include_tags: list[str],
+    exclude_tags: list[str],
+    collection_id: Optional[int],
+    status: str,
+    sort: str,
+) -> tuple[str, str, list, str]:
+    """Compose the WHERE/ORDER clause shared by the list and the CSV export.
+
+    Returns ``(join_sql, where_sql, params, order_sql)``. Tag and collection
+    conditions are EXISTS subqueries, so one asset can never be counted or
+    paged twice.
+    """
+    where = ["a.status = ?"]
+    params: list = [status]
+    join = ""
+
+    if q.strip():
+        terms = _fts_query(q)
+        if terms:
+            join += " JOIN asset_fts f ON f.rowid = a.id"
+            where.append("asset_fts MATCH ?")
+            params.append(terms)
+        else:
+            where.append("0")  # keyword with nothing indexable matches nothing
+
+    if media_type:
+        where.append("a.media_type = ?")
+        params.append(media_type)
+    if collection_id is not None:
+        where.append("EXISTS (SELECT 1 FROM collection_assets ca"
+                     " WHERE ca.asset_id = a.id AND ca.collection_id = ?)")
+        params.append(collection_id)
+    for name in include_tags:
+        where.append("EXISTS (SELECT 1 FROM asset_tags at JOIN tags t ON t.id = at.tag_id"
+                     " WHERE at.asset_id = a.id AND t.name = ?)")
+        params.append(name)
+    if exclude_tags:
+        marks = ", ".join("?" * len(exclude_tags))
+        where.append("NOT EXISTS (SELECT 1 FROM asset_tags at JOIN tags t ON t.id = at.tag_id"
+                     f" WHERE at.asset_id = a.id AND t.name IN ({marks}))")
+        params.extend(exclude_tags)
+    if set(include_tags) & set(exclude_tags):
+        where.append("0")  # a tag that is both required and excluded cannot match
+
+    return join, " AND ".join(where), params, SORTS.get(sort, SORTS["newest"])
+
+
 def search(
     *,
     q: str = "",
     media_type: Optional[str] = None,
-    tag: Optional[str] = None,
+    include_tags: Optional[Iterable[str]] = None,
+    exclude_tags: Optional[Iterable[str]] = None,
     collection_id: Optional[int] = None,
     status: str = "active",
     sort: str = "newest",
@@ -48,27 +111,12 @@ def search(
     if mode == "semantic" and q.strip():
         return _semantic_search(q, media_type, status, limit, offset)
 
-    where = ["a.status = ?"]
-    params: list = [status]
-    join = ""
-
-    if q.strip():
-        join += " JOIN asset_fts f ON f.rowid = a.id"
-        where.append("asset_fts MATCH ?")
-        params.append(_fts_query(q))
-    if media_type:
-        where.append("a.media_type = ?")
-        params.append(media_type)
-    if tag:
-        join += (" JOIN asset_tags at ON at.asset_id = a.id"
-                 " JOIN tags t ON t.id = at.tag_id AND t.name = ?")
-        params.append(tag.lower())
-    if collection_id:
-        join += " JOIN collection_assets ca ON ca.asset_id = a.id AND ca.collection_id = ?"
-        params.append(collection_id)
-
-    where_sql = " AND ".join(where)
-    order = "bm25(asset_fts)" if q.strip() else SORTS.get(sort, SORTS["newest"])
+    include_tags = _norm_tags(include_tags)
+    exclude_tags = _norm_tags(exclude_tags)
+    join, where_sql, params, order = _build_query(
+        q=q, media_type=media_type, include_tags=include_tags, exclude_tags=exclude_tags,
+        collection_id=collection_id, status=status, sort=sort,
+    )
 
     total = conn.execute(
         f"SELECT COUNT(*) AS c FROM assets a{join} WHERE {where_sql}", params
@@ -86,6 +134,35 @@ def search(
         "facets": _facets(status),
         "mode": mode,
     }
+
+
+def export_rows(
+    *,
+    q: str = "",
+    media_type: Optional[str] = None,
+    include_tags: Optional[Iterable[str]] = None,
+    exclude_tags: Optional[Iterable[str]] = None,
+    collection_id: Optional[int] = None,
+    status: str = "active",
+    sort: str = "newest",
+) -> list[dict]:
+    """Every matching asset, unpaged, with its tags joined for CSV export."""
+    conn = get_conn()
+    include_tags = _norm_tags(include_tags)
+    exclude_tags = _norm_tags(exclude_tags)
+    join, where_sql, params, order = _build_query(
+        q=q, media_type=media_type, include_tags=include_tags, exclude_tags=exclude_tags,
+        collection_id=collection_id, status=status, sort=sort,
+    )
+    rows = conn.execute(
+        f"""SELECT a.uuid, a.title, a.description, a.filename, a.media_type, a.created_at,
+                   (SELECT GROUP_CONCAT(name, '; ') FROM (
+                        SELECT t.name AS name FROM asset_tags at JOIN tags t ON t.id = at.tag_id
+                        WHERE at.asset_id = a.id ORDER BY t.name)) AS tags
+            FROM assets a{join} WHERE {where_sql} ORDER BY {order}""",
+        params,
+    ).fetchall()
+    return [{**dict(row), "tags": row["tags"] or ""} for row in rows]
 
 
 def _semantic_search(q, media_type, status, limit, offset) -> dict:

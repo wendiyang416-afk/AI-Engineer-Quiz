@@ -128,6 +128,20 @@ button, input, select { font-family: inherit; font-size: inherit; }
 .chip { background: var(--accent-dim); color: var(--accent); padding: 6px var(--s2); border-radius: 999px; font-size: 13px; cursor: pointer; }
 .chip::after { content: " \00d7"; }
 
+/* ---------- library filters / paging ---------- */
+.facet-note { margin: 0 0 var(--s2); font-size: 12px; }
+.facets select, .tag-input {
+  width: 100%; background: var(--base-0); border: 1px solid var(--base-3); color: var(--text);
+  padding: var(--s1) var(--s2); border-radius: var(--radius-sm);
+}
+.tag-picker { display: flex; flex-wrap: wrap; gap: var(--s1); margin-bottom: var(--s1); }
+.tag-picker:empty { display: none; }
+.tag-picker .tag { cursor: pointer; }
+.active-filters { display: flex; flex-wrap: wrap; gap: var(--s1); margin-bottom: var(--s2); }
+#btn-clear-filters { margin-bottom: var(--s3); }
+.pager { display: flex; align-items: center; justify-content: center; gap: var(--s2); margin-top: var(--s4); }
+.btn:disabled { opacity: .5; cursor: not-allowed; }
+
 /* ---------- grid ---------- */
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: var(--s3); }
 .card {

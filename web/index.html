@@ -31,10 +31,6 @@
       </div>
       <div class="search-box">
         <input id="search" placeholder="Search assets, tags, metadata...">
-        <select id="search-mode" title="Search mode">
-          <option value="keyword">Keyword</option>
-          <option value="semantic">Semantic</option>
-        </select>
       </div>
       <div class="topbar-right">
         <button id="btn-upload" class="btn btn-primary">Upload</button>
@@ -56,9 +52,24 @@
         </nav>
 
         <div id="facets" class="facets">
+          <p class="muted facet-note">Counts cover every active asset, not the current results.</p>
+          <div class="facet-group">
+            <h4>Collection</h4>
+            <select id="filter-collection"><option value="">All collections</option></select>
+          </div>
           <div class="facet-group">
             <h4>Media type</h4>
             <ul id="facet-media"></ul>
+          </div>
+          <div class="facet-group">
+            <h4>Include tags</h4>
+            <div id="include-tags" class="tag-picker"></div>
+            <input id="include-input" class="tag-input" placeholder="+ tag, press Enter">
+          </div>
+          <div class="facet-group">
+            <h4>Exclude tags</h4>
+            <div id="exclude-tags" class="tag-picker"></div>
+            <input id="exclude-input" class="tag-input" placeholder="+ tag, press Enter">
           </div>
           <div class="facet-group">
             <h4>Top tags</h4>
@@ -72,17 +83,25 @@
           <div class="view-head">
             <h2 id="result-title">Library</h2>
             <div class="view-controls">
-              <span id="active-filter" class="chip hidden"></span>
               <select id="sort">
-                <option value="newest">Newest</option>
-                <option value="oldest">Oldest</option>
+                <option value="newest">Created: newest first</option>
+                <option value="oldest">Created: oldest first</option>
                 <option value="name">Name</option>
                 <option value="largest">Largest</option>
               </select>
+              <button id="btn-export" class="btn">Export CSV</button>
             </div>
           </div>
+          <div id="active-filters" class="active-filters hidden"></div>
+          <button id="btn-clear-filters" class="btn btn-ghost hidden">Clear all filters</button>
+          <p id="list-error" class="error hidden"></p>
           <div id="grid" class="grid"></div>
           <div id="empty" class="empty hidden">No assets yet. Click Upload to get started.</div>
+          <div id="pager" class="pager hidden">
+            <button id="page-prev" class="btn">Previous</button>
+            <span id="page-info" class="muted"></span>
+            <button id="page-next" class="btn">Next</button>
+          </div>
         </div>
 
         <div id="view-collections" class="view hidden">

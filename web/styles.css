@@ -238,5 +238,5 @@ button, input, select { font-family: inherit; font-size: inherit; }
 @media (max-width: 880px) {
   .topbar { grid-template-columns: 1fr; gap: var(--s2); }
   .layout { grid-template-columns: 1fr; }
-  .sidebar { display: none; }
+  .sidebar { border-right: none; border-bottom: 1px solid var(--base-3); }
 }
